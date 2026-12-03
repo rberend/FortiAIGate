@@ -1,6 +1,6 @@
 # FortiAIGate 8.0.2 + Ollama Lab Install Runbook
 
-Oct 9, 2026 · @Ray · updated Oct 20, 2026 with the first GPU deployment (Proxmox passthrough, license activation, first-apply recovery) · updated Nov 9, 2026 with MCP tools, RAG, web search, performance testing and context tuning · updated Nov 13, 2026 with OpenRouter as a cloud provider
+Oct 9, 2026 · @Ray · updated Oct 20, 2026 with the first GPU deployment (Proxmox passthrough, license activation, first-apply recovery) · updated Nov 9, 2026 with MCP tools, RAG, web search, performance testing and context tuning · updated Nov 13, 2026 with OpenRouter as a cloud provider · updated Dec 3, 2026 with Ollama 0.40.19 and NVIDIA driver 580.196.07 on the Ollama server
 
 ## Overview
 
@@ -21,7 +21,7 @@ Browser ──▶ web agent (:8080) ──HTTPS 443──▶ FortiAIGate (RTX 30
 | Item | Value |
 | --- | --- |
 | FortiAIGate server | 192.168.1.139; RTX 3090 passed through; FortiAIGate 8.0.2-build0055 with GPU inspection (vLLM + Triton hold about 21 GB) |
-| Ollama / agent server | 192.168.1.135; RTX 2080 Super passed through |
+| Ollama / agent server | 192.168.1.135; RTX 2080 Super passed through; Ollama 0.40.19 (runs models through its `llamacpp` runner, `llama-server` process), updated 3 December 2026 |
 | Gateway URL for the agent | `https://192.168.1.139/ai/openai/v1` |
 | Models | `qwen3.5:9b` (default, public name `ollama-qwen3.5-9b`); `mimo-v2.6:latest` (Xiaomi MiMo-V2.6-Distill-Qwen-9B, under evaluation); `qwen2.5:7b` (`ollama-qwen2.5-7b`); also pulled `gemma4:12b`, `deepseek-r1:7b`; `nomic-embed-text` for RAG embeddings. Only one chat model fits on the 2080 Super at a time, so switching models waits a few seconds while Ollama swaps them |
 | Ollama settings | `OLLAMA_HOST=0.0.0.0:11434`, `OLLAMA_CONTEXT_LENGTH=32768`, `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`, `OLLAMA_KEEP_ALIVE=24h`; `mimo-v2.6:latest` loads at 6.2 GB, 100% GPU (about 6.9 GB of 8 GB in use). `nomic-embed-text` loads beside it, mostly on the CPU, which is fine for query embeddings |
@@ -31,7 +31,7 @@ Browser ──▶ web agent (:8080) ──HTTPS 443──▶ FortiAIGate (RTX 30
 | RAG | Qdrant container on port 6333, collection `fortinet_docs`: FortiSIEM 7.6 docs plus added PDFs (Step 11) |
 | Web search | Tavily API (free plan, key in `agent/mcp.config.json`) with the SearXNG container on `127.0.0.1:8888` as fallback (Step 13) |
 | Load test, concurrency 10 | Ollama direct: about 60 tokens/s aggregate. Through the gateway: about 20% lower throughput; replies are buffered for output inspection (Step 12) |
-| Driver | 580.178.04 in both guests |
+| Driver | Ollama server: 580.196.07 (`-open`, CUDA 13.0), security update installed 3 December 2026. FortiAIGate server: 580.178.04; check FortiAIGate's supported driver versions before updating it |
 
 The section that follows records the first GPU build.
 
@@ -178,6 +178,8 @@ What each example card can run:
 | --- | --- | --- | --- |
 | RTX 3090, 24 GB, capability 8.6 | Yes | Yes | Yes |
 | RTX 2080 Super, 8 GB, capability 7.5 | No, the CLI requires 8.0 or later | Meets Triton 25.11's 7.5 minimum, untested at 8 GB | Yes |
+
+**Driver updates.** NVIDIA point releases in Ubuntu's `-updates` and `-security` pockets sometimes add a package, such as `nvidia-firmware-580-<version>`, and plain `apt-get upgrade` then reports every NVIDIA package as "kept back". Check with `apt-cache policy nvidia-driver-580-open`: a `phased` marker means a staged rollout, so wait; without one, preview with `sudo apt full-upgrade -s | grep -E '^(Inst|Remv)'`. If it only upgrades the 580 packages and installs the new one, with no `Remv` lines, run `sudo apt full-upgrade`, reboot, and confirm `nvidia-smi` and `ollama ps` (100% GPU). On the FortiAIGate server, check that FortiAIGate supports the new version first.
 
 In the FortiAIGate wizard, select only the 3090. Selecting both cards would give the 2080 Super to Triton and leave no card for Ollama.
 
