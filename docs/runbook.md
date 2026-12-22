@@ -1,12 +1,16 @@
-# FortiAIGate 8.0.2 + Ollama Lab Install Runbook
+# FortiAIGate 8.0.3 + Ollama Lab Install Runbook
 
-Oct 9, 2026 · @Ray · updated Oct 20, 2026 with the first GPU deployment (Proxmox passthrough, license activation, first-apply recovery) · updated Nov 9, 2026 with MCP tools, RAG, web search, performance testing and context tuning · updated Nov 13, 2026 with OpenRouter as a cloud provider · updated Dec 3, 2026 with Ollama 0.40.19 and NVIDIA driver 580.196.07 on the Ollama server
+Oct 9, 2026 · @Ray · updated Oct 20, 2026 with the first GPU deployment (Proxmox passthrough, license activation, first-apply recovery) · updated Nov 9, 2026 with MCP tools, RAG, web search, performance testing and context tuning · updated Nov 13, 2026 with OpenRouter as a cloud provider · updated Dec 3, 2026 with Ollama 0.40.19 and NVIDIA driver 580.196.07 on the Ollama server · updated Dec 22, 2026 for FortiAIGate 8.0.3 (build 0082): new Docker Compose CLI image set, agent security (MCP Gateway, Action policy, Trajectories), the fabric module, and OIDC SSO
+
+> **8.0.3 is a fresh install, not an upgrade.** FortiAIGate does not convert an 8.0.1/8.0.2 database to 8.0.3. You stand up a new deployment beside the old one (new project name, data root and ports) and reconfigure it, then decommission 8.0.2 once 8.0.3 is validated. Step 4 covers the side-by-side install; the agent, Ollama, MCP, RAG, web-search and OpenRouter steps are unchanged except for the gateway port.
 
 ## Overview
 
-This runbook builds a lab chain in which an agent reaches a local LLM only through FortiAIGate: agent, then FortiAIGate 8.0.2, then Ollama. FortiAIGate is deployed with the Docker Compose CLI (`deploy-docker-compose.sh` 0.6.2). The install steps use `qwen2.5:7b` as the example model; the running lab now defaults to `qwen3.5:9b`.
+This runbook builds a lab chain in which an agent reaches a local LLM only through FortiAIGate: agent, then FortiAIGate 8.0.3, then Ollama. FortiAIGate is deployed with the Docker Compose CLI (`deploy-docker-compose.sh`, CLI 0.7.0 or newer for 8.0.3). The install steps use `qwen2.5:7b` as the example model; the running lab now defaults to `qwen3.5:9b`.
 
-Steps 1 to 9 install and connect the chain and run in order. Each step names the host it applies to, so the same runbook covers both layouts below. Steps 10 to 13 extend the agent: tools over MCP, retrieval (RAG) over documentation, performance testing, and web search. Step 14 adds OpenRouter, so cloud models sit behind the same gateway as the local ones.
+Steps 1 to 9 install and connect the chain and run in order. Each step names the host it applies to, so the same runbook covers both layouts below. Steps 10 to 13 extend the agent: tools over MCP, retrieval (RAG) over documentation, performance testing, and web search. Step 14 adds OpenRouter, so cloud models sit behind the same gateway as the local ones. Step 15 sets up the 8.0.3 agent-security objects (MCP Gateway, Action policy, Trajectories) and the optional fabric module for FortiGate integration.
+
+**What 8.0.3 adds.** The release introduces agent security: an **LLM Gateway** (model access, prompt/response guardrails, budgets), an **MCP Gateway** (approved MCP endpoints, tool-request and tool-result inspection, allow-listing, human approval), **Action policies** (the `action-guard` service that blocks a tool call that violates a rule), **Trajectories** (the `observability` service: session steps, tool calls, outcomes and blocks), and **OIDC** alongside SAML for SSO. The **fabric module** lets FortiGates register and send prompts and responses to the gateway's guardrails — but a FortiGate can only forward that traffic once it runs **FortiOS 8.0.4** (target Feb 2027), so in this lab you stand up the receiver and exercise it with the bundled script. The 8.0.2 page names (Models, Virtual Keys, Detectors/Guardrails/Policy) still apply to the LLM path.
 
 ## Current lab, 9 November 2026
 
@@ -32,6 +36,8 @@ Browser ──▶ web agent (:8080) ──HTTPS 443──▶ FortiAIGate (RTX 30
 | Web search | Tavily API (free plan, key in `agent/mcp.config.json`) with the SearXNG container on `127.0.0.1:8888` as fallback (Step 13) |
 | Load test, concurrency 10 | Ollama direct: about 60 tokens/s aggregate. Through the gateway: about 20% lower throughput; replies are buffered for output inspection (Step 12) |
 | Driver | Ollama server: 580.196.07 (`-open`, CUDA 13.0), security update installed 3 December 2026. FortiAIGate server: 580.178.04; check FortiAIGate's supported driver versions before updating it |
+
+**8.0.3 deployment (Dec 2026).** The 8.0.3 build is installed on the same FortiAIGate server beside the running 8.0.2 deployment — a separate Docker Compose project (`faig803`), its own data root and an unused HTTPS port (9443), so both run at once until 8.0.3 is validated. 8.0.3 uses PostgreSQL 17 + Redis 7 and the expanded image set (MCP Gateway, Action Guard, Observability, plus the Auth/plugin-adapter images for managed identity). The 3090 is confirmed loading under 8.0.3 (~21 GB used), though Ampere is not on the 8.0.3 supported-GPU list (Ada, Hopper, Blackwell); the install guide's working rule is compute 8.0+ with ~24 GB, which the 3090 meets.
 
 The section that follows records the first GPU build.
 
@@ -113,9 +119,11 @@ The FortiAIGate CLI runs a preflight on every launch and exits on any FAIL, so c
 
 Have these files on the FortiAIGate server before Step 4:
 
-- `deploy-docker-compose.sh` (CLI 0.6.2 or newer; older versions reject current 8.0.2 Triton images)
-- The 8.0.2 release archives, named `FAIG_<component>-V8.0.2-build<N>-FORTINET.tar` or `.tar.gz`
+- `deploy-docker-compose.sh` (CLI 0.7.0 or newer for 8.0.3; it adds isolated projects for side-by-side installs)
+- The 8.0.3 release archives (build 0082), named `FAIG_<component>-V8.0.3-build0082-FORTINET.tar` or `.tar.gz`. The 8.0.3 set is larger than 8.0.2 — see the Step 4 image table — and adds `mcp-gateway`, `action-guard`, `observability`, the `postgresql` and `redis` database archives, and (for FortiGate integration) `fabric`. Verify each download against `sha512sum.txt`.
 - The FortiAIGate `.lic` license file
+
+Because the 8.0.3 deployment runs beside the existing 8.0.2 one, size Docker's filesystem for **both** image sets at once: 120 GB free is the working figure (the GPU archives alone are `vllm-server` 18.6 GB, `faig-models` 13.9 GB, `custom-triton` 9 GB).
 
 The Ollama server in Option B needs only Ubuntu, the NVIDIA driver and about 5 GB of disk for the model.
 
@@ -222,38 +230,46 @@ The FortiAIGate server needs Docker Engine, the Compose plugin and the NVIDIA co
    docker run --rm --gpus all ubuntu nvidia-smi
    ```
 
-## Step 4: Install FortiAIGate 8.0.2 (FortiAIGate server)
+## Step 4: Install FortiAIGate 8.0.3 (FortiAIGate server)
 
-The CLI loads the release archives itself, generates the Compose project and starts the stack. Do not run `docker load` on the archives by hand.
+The CLI loads the release archives itself, generates the Compose project and starts the stack. Do not run `docker load` on the archives by hand. 8.0.3 is a **fresh, side-by-side install**: it uses a new project name and data root, so the running 8.0.2 deployment is untouched and both run at once.
 
-1. Put all ten archives in one folder.
+1. Put all the 8.0.3 archives in one folder.
 
    | Set | Components in the archive names |
    | --- | --- |
    | Core | `api`, `webui`, `llm-gateway`, `logd`, `license_manager`, `guardrail`, `guardrail-scanner` |
+   | Agent security (new in 8.0.3) | `mcp-gateway`, `action-guard`, `observability` |
+   | Databases | `postgresql`, `redis` (8.0.3 ships Fortinet PostgreSQL 17 + Redis 7) |
    | GPU inspection | `custom-triton`, `faig-models`, `vllm-server` |
-2. Install the CLI in its own directory and run the self-test. Always run it from this directory, because its state lives in `faig_deployment_assistant_data` beside the script.
+   | Managed identity / plugins (optional) | `auth`, `plugin-adapter`, `plugin-adapter-mcp` |
+   | FortiGate integration (optional) | `fabric` |
+2. Install the CLI in its own directory and run the self-test. For the side-by-side 8.0.3 install, start it with a **new data root and project name** so it does not touch the 8.0.2 deployment. State lives under the data root you pass.
 
    ```bash
-   mkdir -p ~/faig && cp deploy-docker-compose.sh ~/faig/
-   chmod 0755 ~/faig/deploy-docker-compose.sh
-   cd ~/faig
+   mkdir -p ~/faig803 && cp deploy-docker-compose.sh ~/faig803/
+   chmod 0755 ~/faig803/deploy-docker-compose.sh
+   cd ~/faig803
    ./deploy-docker-compose.sh --self-test     # ends with "Self-test passed: ..."
-   ./deploy-docker-compose.sh
+   ./deploy-docker-compose.sh --data-root "$PWD/faig803-data" --project faig803
    ```
+
+   The new project uses names such as `faig-faig803-api`; the original 8.0.2 project keeps its legacy `faig-*` names. Keep the same `--data-root`/`--project` on every later run of this deployment.
 3. Answer the setup wizard, which starts automatically after a clean preflight.
 
    | Prompt | Answer |
    | --- | --- |
-   | Where are the FortiAIGate images? | `1`, then the absolute path of the archive folder, then the 8.0.2 release |
-   | HTTPS port | `443` |
-   | HTTP redirect port | `8081`, bound to 127.0.0.1 only |
+   | Where are the FortiAIGate images? | `1`, then the absolute path of the archive folder, then the 8.0.3 release (build 0082) |
+   | HTTPS port | `9443` (443 is held by the running 8.0.2 deployment) |
+   | HTTP redirect port | `8082`, bound to 127.0.0.1 only (8.0.2 holds 8081) |
    | Enable GPU content inspection | Yes |
    | GPU numbers | The number shown beside the RTX 3090's UUID, and only that one |
    | LLM gateway memory in GB | `8` |
    | Log retention storage budget in GB | `16` |
-   | Deployment namespace | `fortiaigate` |
+   | Service log level | `INFO` |
+   | Deployment namespace | `fortiaigate803` |
    | Use a FortiCare proxy | No |
+   | Enable FortiGate integration (fabric module) | Yes to test it; fabric port `8443` (distinct from the HTTPS and redirect ports). For the FortiGate-201E presenting the firmware certificate (CN=FortiGate), answer **No** to "require the certificate CN to match the serial" (`FABRIC_MTLS_BIND_SERIAL=false`). See Step 15 |
 
    The summary should then read "GPU placement: one GPU shared by Triton and vLLM".
 4. Deploy. Choose **3. Deploy or reapply Docker Compose**, answer Yes to creating the recovery archive, store the path it prints, then type `APPLY`. On a busy or 32 GB host the first `APPLY` can end with `dependency failed to start: container faig-postgres is unhealthy`: PostgreSQL misses its first-start healthcheck window while the ~45 GB of GPU images (`vllm-server` 20 GB, `faig-models` 15 GB, `custom-triton` 9.6 GB) load, then recovers on its own. This leaves `nginx`, `logd` and `dlp-scanner` in `Created`. It is not a failed deployment; see item 5.
@@ -277,6 +293,8 @@ The CLI loads the release archives itself, generates the Compose project and sta
    ```
 
    On the 20 October build the imported license did not activate after `restart api` alone; `/ai/` stayed 403 and licensed functions stayed locked until the VM was rebooted. If the license does not take effect, reboot the FortiAIGate host and recheck **Status and health**.
+
+**MTU on Proxmox.** If the license never validates and `license-manager` logs `fds update(entitlement) request failed ... TLS handshake timeout` at every poll while the CLI's FortiCare preflight passes, the Docker network's MTU (1500) is larger than the VM's path MTU. Set `FAIG_NETWORK_MTU` in the deployment's `.env` (for example `1400`), then regenerate and reapply; the plan shows `Network MTU 1500 -> 1400`. This bites VM and tunnel networks specifically.
 
 Store the recovery archive somewhere safe. It holds the deployment secrets and the stable deployment identity, which must never be regenerated.
 
@@ -368,7 +386,7 @@ Use the LAN address in Option A, never `localhost` or `127.0.0.1`. FortiAIGate r
    docker run --rm curlimages/curl -s http://<ollama-ip>:11434/v1/models
    ```
 
-Then register Ollama and issue a key in the FortiAIGate WebUI. These pages were read on the live 8.0.2 system on 9 October 2026. 8.0.2 has no AI Guard or AI Flow pages; providers live under **Models** and client keys under **Virtual Keys**.
+Then register Ollama and issue a key in the FortiAIGate WebUI. Providers live under **Models** and client keys under **Virtual Keys** in both 8.0.2 and 8.0.3; 8.0.3 adds a separate **Agent Security** section for MCP and tool-call controls (Step 15). These pages were read on the live 8.0.2 system on 9 October 2026.
 
 1. Open **Models**, click **Add Provider**, and choose **Custom (self-hosted)**. The OpenAI entry has a fixed catalog and no base URL field, so it cannot point at Ollama.
 2. Fill in Integration Details.
@@ -400,7 +418,7 @@ Inspection rules live under **Detectors**, **Guardrails** and **Policy**. Step 8
 
 The agent talks to FortiAIGate with the OpenAI chat-completions API and never contacts Ollama directly. Four things change in the agent: the base URL, the model name, the API key and certificate trust.
 
-- **Base URL:** `https://<faig-ip>/ai/openai/v1`. The gateway serves three dialect namespaces, `/ai/openai`, `/ai/anthropic` and `/ai/gemini`, and rejects any other path under `/ai`.
+- **Base URL:** `https://<faig-ip>/ai/openai/v1` for the 8.0.2 deployment on 443; for the side-by-side **8.0.3 deployment use `https://<faig-ip>:9443/ai/openai/v1`**. The gateway serves three dialect namespaces, `/ai/openai`, `/ai/anthropic` and `/ai/gemini`, and rejects any other path under `/ai`.
 - **Model name:** FortiAIGate's public model name, not Ollama's. It is the provider slug plus the model ID with the colon normalized to a dash, so `deepseek-r1:7b` under slug `ollama` becomes `ollama-deepseek-r1-7b`. The `/models` call below lists the exact names a key may use.
 - **API key:** the virtual key created in Step 6, not an Ollama value.
 - **Certificate:** FortiAIGate serves a self-signed certificate. Copy `faig_deployment_assistant_data/deployment/web_certs/tls.crt` from the CLI's directory on the FortiAIGate server to the agent's machine and trust it. It is valid for the FortiAIGate server's IP addresses, `localhost` and `127.0.0.1`.
@@ -783,6 +801,37 @@ FAIG_CA_CERT=~/faig-tls.crt FAIG_MCP_CONFIG=agent/mcp.config.json \
 
 Requests on this route carry an `X-Title: FortiAIGate lab agent` header, so they are easy to tell apart in OpenRouter's **Activity** page from those the gateway sends. Run the jailbreak tests through FortiAIGate and then on this route to see what the guardrails catch for a cloud model. Anyone who can open the console can use the route while the key is set, and it spends from your OpenRouter credit, so set the key only for testing.
 
+## Step 15: Agent security — MCP Gateway, Action policy, Trajectories (8.0.3)
+
+8.0.3 adds controls for what the agent *does*, not just what the model says. The LLM path (Models, Virtual Keys, Detectors/Guardrails/Policy) is unchanged from Steps 6 and 8; these objects are new. Open **Agent Security** in the WebUI.
+
+1. **Register an MCP server.** Under **Agent Security > MCP Servers**, start from a template or **Custom Server**: give it a name, set the transport (Streamable HTTP) and the remote server address, and an auth type (None for an open lab server). After registration FortiAIGate discovers the tools the server exposes; a new server reads **Not discovered** until discovery completes (this is *tool* discovery, not agent discovery). For the lab, point it at one of the agent's own MCP servers (for example the `lab-tools` server) exposed over HTTP.
+2. **Attach it to an endpoint and allow-list tools.** Expose the registered server through an agent-facing MCP endpoint, then use **MCP Policy** to control which endpoints an agent may reach and which tools it may call. Nothing is allowed by default; you can also require human approval for a tool.
+3. **Create an Action policy** (the `action-guard` service). Add a Natural Language, DLP or Regex guardrail with **Violate if** set to a condition such as "the tool request attempts to delete the support-case table", and the action **Block**; the policy inspects each tool request and result and blocks the ones that violate it. This is the mechanism the decks market as "Agent Guard" — the bundled demo server registers as `agentguard-demo-mcp`.
+4. **Register the agent and issue a Service virtual key.** Under **Agent Registry**, register the agent so its permissions and usage limits apply; an independent agent gets a dedicated **Service virtual key** (issued in the System Console, or created manually).
+5. **Watch Trajectories** (the `observability` service). It records every session's steps, tool calls, outcomes, blocked activity and pending approvals, and keeps the history after a key is rotated or deleted. Use it to confirm a blocked tool call and to review what the agent did.
+
+To exercise this with the lab agent, expose one of its MCP servers over HTTP, register it here, add a mock destructive tool (for example `db_delete`) and an Action policy that blocks it, then drive the agent with the console's jailbreak presets and confirm the block appears in Trajectories.
+
+> **Deck claims to verify on the live system.** The 8.0.3 docs describe MCP *tool* discovery, not agent discovery, and do **not** mention A2A, tool-description scanning, or the deck's "51 detectors" count — treat those as roadmap/marketing until the WebUI shows them.
+
+### Optional: the fabric module (FortiGate integration)
+
+8.0.3 ships the **fabric module** — the receiver that lets FortiGates register and send prompts and model responses to the gateway's guardrails over mTLS (default port 8443). Enable it in the Step 4 wizard (or rerun the wizard, answer Yes, and reapply). Then:
+
+1. Finish the license import (Step 4) — the fabric module answers every FortiGate request `503` until a license is present — and create at least one organization guardrail. FortiGate scans need GPU content inspection, which this lab has.
+2. On the FortiGate side, point it at `<faig-ip>:8443`; its first request registers it and is refused `401` (normal, pre-authorization).
+3. In the WebUI, open **Fabric Connectors > Device**, **Edit** the unauthorized device, tick **Authorize this device**, pick its **Authorized Guardrails**, and **Save**. A device is offered only the guardrails assigned to it.
+
+**The FortiGate side needs FortiOS 8.0.4.** A FortiGate can only forward AI traffic to the fabric module once it runs FortiOS 8.0.4 (target Feb 2027). Until then, exercise the receiver with the bundled test script from any host that reaches the fabric port:
+
+```bash
+./test_fabric_api.sh <faig-ip>                              # as a token FortiGate; waits while you authorize it in the WebUI
+CERT=fgt.crt KEY=fgt.key ./test_fabric_api.sh <faig-ip>     # as the FortiGate that the certificate names (mTLS)
+```
+
+Watch the module's log with `compose.sh logs -f fabric` from the 8.0.3 deployment folder. Keep the fabric port reachable only from the FortiGates' network.
+
 ## Verification and troubleshooting
 
 The install is complete when every item below is ticked.
@@ -834,6 +883,10 @@ The install is complete when every item below is ticked.
 | OpenRouter model returns `404 No endpoints found` | The model ID is misspelled, retired, or has no provider that allows your privacy settings or supports tools. Check the ID on openrouter.ai/models (with `:free` if used) and the **Settings > Privacy** options |
 | OpenRouter Test Connectivity fails with a timeout or DNS error | The FortiAIGate server has no route to openrouter.ai on 443. Run the Step 14 `curl` from a container, and check DNS and any outbound firewall |
 | `web_fetch` returns `refusing to fetch: ... non-public address` | The URL resolves to a LAN/loopback address and the SSRF guard blocked it. Intended; set `WEB_FETCH_ALLOW_PRIVATE=1` only if you deliberately need internal fetches |
+| 8.0.3: license never validates, `license-manager` logs `TLS handshake timeout` at every poll (FortiCare preflight passes) | The Docker network MTU is larger than the VM path MTU. Set `FAIG_NETWORK_MTU` (e.g. `1400`) in the deployment `.env`, regenerate and reapply (Step 4) |
+| 8.0.3 wizard refuses the project or port | A conflicting project name, or a port the 8.0.2 deployment holds. Use a distinct `--project`/`--data-root` and unused ports (9443, 8082, fabric 8443) |
+| 8.0.3: tried to upgrade the 8.0.2 deployment in place | Not supported — 8.0.3 does not convert the 8.0.2 database. Do the side-by-side fresh install (Step 4) and reconfigure |
+| 8.0.3 fabric: FortiGate stays `401`, or the module logs `not ready` | `not ready` clears once WebUI first-run setup creates the organization; `401` clears when you authorize the device under **Fabric Connectors > Device**. A real FortiGate also needs FortiOS 8.0.4 to forward traffic (Step 15) |
 
 ## Open items
 
@@ -891,7 +944,8 @@ With both guests showing their card in `nvidia-smi`, continue from Step 2 item 4
 
 ## Sources
 
-- FortiAIGate Docker Compose CLI user guide and `deploy-docker-compose.sh` 0.6.2, supplied with the 8.0.2 release
+- FortiAIGate Docker Compose CLI user guide and `deploy-docker-compose.sh`, supplied with the 8.0.3 release (build 0082); CLI 0.6.2 shipped with 8.0.2
+- FortiAIGate 8.0.3 Release Notes, Administration Guide and Agent Security guide (build 0082, 18 December 2026)
 - [FortiAIGate 8.0.1 Administration Guide, Appendix B](https://docs.fortinet.com/document/fortiaigate/8.0.1/fortiaigate-administration-guide/92184/appendix-b-sample-configuration-for-ai-agents)
 - [Triton Inference Server 25.11 release notes](https://docs.nvidia.com/deeplearning/triton-inference-server/archives/triton-inference-server-2670/release-notes/rel-25-11.html)
 - [UbuntuHandbook: NVIDIA 580 driver in the official Ubuntu repositories](https://ubuntuhandbook.org/index.php/2025/09/ubuntu-added-nvidia-580-driver/)

@@ -1,12 +1,14 @@
-# FortiAIGate 8.0.2 lab with Ollama
+# FortiAIGate 8.0.3 lab with Ollama
 
-A runbook and tools for deploying FortiAIGate 8.0.2 in a lab and sending an AI agent's traffic through it to a local LLM served by Ollama, with tools, retrieval over documentation, and web search on the agent side.
+A runbook and tools for deploying FortiAIGate 8.0.3 in a lab and sending an AI agent's traffic through it to a local LLM served by Ollama, with tools, retrieval over documentation, and web search on the agent side.
 
 ```
-Browser ──▶ web agent ──HTTPS──▶ FortiAIGate 8.0.2 ──┬─HTTP──▶ Ollama (qwen3.5:9b)
+Browser ──▶ web agent ──HTTPS──▶ FortiAIGate 8.0.3 ──┬─HTTP──▶ Ollama (qwen3.5:9b)
                 │                 (GPU guardrails)    └─HTTPS─▶ OpenRouter (cloud models, optional)
                 └─ tools: lab tools · search_docs (Qdrant RAG) · web_search / web_fetch (Tavily, SearXNG fallback)
 ```
+
+> **8.0.3 is a fresh, side-by-side install** (no in-place upgrade from 8.0.1/8.0.2). It adds agent security — an MCP Gateway, Action policies (`action-guard`), Trajectories (`observability`) and OIDC SSO — and a fabric module that lets FortiGates send traffic to the gateway's guardrails, though the FortiGate side needs **FortiOS 8.0.4** (~Feb 2027) to forward it. The LLM path (Models, Virtual Keys, Detectors/Guardrails/Policy) is unchanged. See the runbook.
 
 The agent never talks to the model directly. FortiAIGate routes, logs and, with a GPU, inspects every request and reply. Tools run on the agent host, and their results reach the model only through the gateway, so retrieved documents and fetched web pages are inspected too.
 
@@ -14,7 +16,7 @@ The agent never talks to the model directly. FortiAIGate routes, logs and, with 
 
 | Path | Contents |
 | --- | --- |
-| [`docs/runbook.md`](docs/runbook.md) | Install and configuration runbook: Steps 1 to 9 build the chain; Steps 10 to 13 add MCP tools, RAG, performance testing and web search; Step 14 adds OpenRouter cloud models. Starts with the current lab's configuration |
+| [`docs/runbook.md`](docs/runbook.md) | Install and configuration runbook: Steps 1 to 9 build the chain; Steps 10 to 13 add MCP tools, RAG, performance testing and web search; Step 14 adds OpenRouter cloud models; Step 15 sets up 8.0.3 agent security (MCP Gateway, Action policy, Trajectories) and the optional fabric module. Starts with the current lab's configuration |
 | [`agent/faig_web.py`](agent/faig_web.py) | Web console that sends prompts through the gateway and shows its verdict, timing and each tool call; renders replies as formatted text, including tables, lists and links; optional bypass routes straight to Ollama or OpenRouter, and built-in jailbreak tests |
 | [`agent/faig_agent.py`](agent/faig_agent.py) | Command-line agent, and the core the web console imports (tool loop, date line, context trimming) |
 | [`agent/mcp_server.py`](agent/mcp_server.py) | MCP server for the lab tools: `get_current_time`, `calculate`, `subnet_info` |
@@ -40,9 +42,9 @@ Around every turn the agent also adds today's date to the system prompt, allows 
 
 ## What you need
 
-- FortiAIGate 8.0.2 release images, the Docker Compose CLI (`deploy-docker-compose.sh` 0.6.2 or newer) and a FortiAIGate license. They are not in this repository; get them from your Fortinet SE.
+- FortiAIGate 8.0.3 release images (build 0082), the Docker Compose CLI (`deploy-docker-compose.sh` 0.7.0 or newer) and a FortiAIGate license. They are not in this repository; get them from your Fortinet SE. The 8.0.3 image set adds the agent-security services (`mcp-gateway`, `action-guard`, `observability`), the `postgresql` and `redis` database images, and an optional `fabric` image for FortiGate integration.
 - Ubuntu 22.04 or later.
-- 250 GB of storage, which leaves room for upgrades and logs.
+- 250 GB of storage, which leaves room for a side-by-side 8.0.3 install beside an existing 8.0.2 one, plus logs.
 - 64 GB of RAM on the FortiAIGate host (32 GB runs, with a preflight warning).
 - One network interface and internet access, for FortiCare and Docker Hub.
 - A supported NVIDIA GPU for FortiAIGate's inspection engines (compute capability 8.0 or higher, about 22 GB or more, such as an RTX 3090), and a second GPU for Ollama (8 GB runs a 9B model with a 32K context, using Ollama's 8-bit context cache).
